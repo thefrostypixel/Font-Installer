@@ -1,0 +1,158 @@
+<!DOCTYPE html>
+<html lang="en">
+    <head>
+        <meta charset="UTF-8">
+        <meta name="viewport" content="width=device-width, initial-scale=1.0">
+        <title>Font-Installer</title>
+        <style>
+            body {
+                font-family: -apple-system, sans-serif;
+                margin: 20px;
+                background: #222;
+                color: #EEE;
+                text-align: center;
+                user-select: none;
+                -webkit-user-select: none;
+            }
+            h1 {
+                margin-bottom: 8px;
+            }
+            label, input, button {
+                display: inline-block;
+                padding: 12px 24px;
+                margin: 4px;
+                border-radius: 64px;
+                background: #666;
+                color: #EEE;
+                font-size: inherit;
+                text-decoration: none;
+                cursor: pointer;
+                border: none;
+            }
+            input[type=file] {
+                display: none;
+            }
+            #options {
+                margin-top: 4px;
+            }
+            input[type=text] {
+                border: 2px solid #666;
+                border-radius: 64px;
+                outline: none;
+                background: #0000;
+                cursor: text;
+            }
+            button {
+                background: #07D;
+            }
+            span {
+                display: block;
+                margin: 8px 4px;
+            }
+            #warning {
+                color: #FF3B30;
+            }
+            #count {
+                margin-bottom: 8px;
+            }
+            #list, #instructions {
+                width: fit-content;
+                margin-left: auto;
+                margin-right: auto;
+                text-align: left;
+                user-select: text;
+            }
+            [hidden] {
+                display: none;
+            }
+        </style>
+    </head>
+    <body>
+        <h1>Font-Installer</h1>
+        <label>Select files<input id="select-files" type="file" multiple></label>
+        <label>Select folder<input id="select-folder" type="file" webkitdirectory></label>
+        <div id="options" hidden>
+            <input id="name" type="text">
+            <button id="install">Install</button>
+            <span id="warning" hidden>Warning: Too many fonts at once can cause a memory-crash.<br>If you’re having problems, try installing the fonts in smaller batches.</span>
+            <span id="count"></span>
+            <span id="list"></span>
+        </div>
+        <div id="instructions" hidden>
+            <span>1. Allow the requested download of the configuration profile.</span>
+            <span>2. Open the Settings app.</span>
+            <span>3. Go to “Profile Downloaded” (close to the top, between your account and “Airplane Mode”).</span>
+            <span>4. Select “<a id="downloaded"></a>” under “Downloaded Profile” if it doesn’t open automatically.</span>
+            <span>5. Select “Install” and enter your passcode.</span>
+            <span>6. Select “Install” two more times.</span>
+        </div>
+        <script>
+            let fonts = Object.create(null);
+            let add = files => {
+                Array.from(files).filter(file => file.type ? file.type.startsWith("font/") : /\.(tt[fc]|otf)$/i.test(file.name)).forEach(file => {
+                    let name = file.path || file.webkitRelativePath || file.name;
+                    fonts[name] = file;
+                });
+                if (Object.keys(fonts).length) {
+                    document.querySelector("#options").hidden = false;
+                    document.querySelector("#instructions").hidden = true;
+                    document.querySelector("#count").innerText = Object.keys(fonts).length == 1 ? "1 font:" : `${Object.keys(fonts).length} fonts:`;
+                    document.querySelector("#name").value = Object.keys(fonts).reduce((prefix, name) => {
+                        let i = 0;
+                        while (i < prefix.length && i < name.length && prefix[i] == name[i]) {
+                            i++;
+                        }
+                        return prefix.substring(0, i);
+                    }).replace(/\P{L}*(?:\.\w+)?$/u, "").match(/[^/]+(?=\/[^/]+$)|[^/]+$/u)?.[0] || "Fonts";
+                    document.querySelector("#warning").hidden = Object.keys(fonts).length < 32;
+                    document.querySelector("#list").innerText = Object.keys(fonts).join("\n");
+                } else {
+                    document.querySelector("#options").hidden = true;
+                }
+            };
+            document.querySelector("#select-files").addEventListener("change", e => add(e.target.files));
+            document.querySelector("#select-folder").addEventListener("change", e => add(e.target.files));
+            window.addEventListener("dragover", e => e.preventDefault());
+            window.addEventListener("drop", async e => {
+                e.preventDefault();
+                let entries = Array.from(e.dataTransfer.items).map(entry => entry.webkitGetAsEntry());
+                let files = [];
+                for (let item of entries) {
+                    if (item.isFile) {
+                        files.push(new Promise(resolve => item.file(file => {
+                            file.path = item.fullPath.slice(1);
+                            resolve(file);
+                        })));
+                    } else if (item.isDirectory) {
+                        entries.push(...await new Promise(resolve => item.createReader().readEntries(children => resolve(children))));
+                    }
+                }
+                add(await Promise.all(files));
+            });
+            document.querySelector("#install").addEventListener("click", async () => {
+                let esc = str => str.replace(/[&<>"']/g, c => ({"&": "&amp;", "<": "&lt;", ">": "&gt;", "\"": "&quot;", "'": "&apos;"}[c]));
+                let uuid = () => "xxxxxxxx-xxxx-4xxx-Xxxx-xxxxxxxxxxxx".replace(/X/g, () => Math.floor(8 + 4 * Math.random()).toString(16)).replace(/x/g, () => Math.floor(16 * Math.random()).toString(16));
+                let plist = [`<?xml version="1.0" encoding="UTF-8"?><!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd"><plist version="1.0"><dict><key>PayloadContent</key><array>`];
+                for (let font of Object.values(fonts)) {
+                    let id = uuid();
+                    plist.push(`<dict><key>Font</key><data>${await new Promise(r => {
+                        let reader = new FileReader();
+                        reader.onload = () => r(reader.result.split(",")[1]);
+                        reader.readAsDataURL(font);
+                    })}</data><key>Name</key><string>${esc(font.name.replace(/\.[^/.]+$/, ""))}</string><key>PayloadIdentifier</key><string>${id}</string><key>PayloadType</key><string>com.apple.font</string><key>PayloadUUID</key><string>${id}</string><key>PayloadVersion</key><integer>1</integer></dict>`);
+                }
+                let id = uuid();
+                plist.push(`</array><key>PayloadDisplayName</key><string>${esc(document.querySelector("#name").value)}</string><key>PayloadIdentifier</key><string>${id}</string><key>PayloadType</key><string>Configuration</string><key>PayloadUUID</key><string>${id}</string><key>PayloadVersion</key><integer>1</integer></dict></plist>`);
+                let link = document.createElement("a");
+                link.href = URL.createObjectURL(new Blob(plist, {type: "application/x-apple-aspen-config"}));
+                link.download = `${document.querySelector("#name").value}.mobileconfig`;
+                document.body.appendChild(link);
+                link.click();
+                fonts = Object.create(null);
+                document.querySelector("#options").hidden = true;
+                document.querySelector("#downloaded").innerText = document.querySelector("#name").value;
+                document.querySelector("#instructions").hidden = false;
+            });
+        </script>
+    </body>
+</html>
